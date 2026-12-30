@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://gifheagagrfxcbriicwo.supabase.co; img-src 'self' data:; object-src 'none'; base-uri 'none'">
+  <title>上下班打卡</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script src="common.js"></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand"><h1>上下班打卡</h1><a href="admin.html">管理後台</a></div>
+      <div id="themePicker" class="theme"></div>
+    </header>
+
+    <main class="punch">
+      <form id="form" class="card" autocomplete="off">
+        <div id="date" class="muted"></div>
+        <div id="time" class="time">--:--:--</div>
+        <div id="network" class="notice" role="status">正在確認是否在公司網路…</div>
+
+        <div class="two">
+          <label>員工代號
+            <input id="code" maxlength="20" autocapitalize="characters" spellcheck="false" autofocus>
+          </label>
+          <label>PIN
+            <input id="pin" class="pin" inputmode="numeric" maxlength="8" spellcheck="false">
+          </label>
+        </div>
+        <div id="codeChips" class="chips"></div>
+
+        <div class="field">
+          <label>備註（選填）
+            <input id="note" maxlength="200">
+          </label>
+          <div id="noteChips" class="chips"></div>
+        </div>
+
+        <div class="actions">
+          <button type="button" class="primary" data-type="in">上班</button>
+          <button type="button" class="primary" data-type="out">下班</button>
+          <button type="button" data-type="break_out">外出</button>
+          <button type="button" data-type="break_back">返回</button>
+        </div>
+        <p class="muted">按 Enter 會自動判斷：未上班→上班、上班中→下班、外出中→返回</p>
+        <div id="result" class="notice" role="alert" hidden></div>
+      </form>
+
+      <section class="card">
+        <h2>今天的打卡動態</h2>
+        <ul id="feed" class="feed"></ul>
+        <p id="feedEmpty" class="muted">讀取中…</p>
+      </section>
+    </main>
+  </div>
+</body>
+</html>
