@@ -7,6 +7,8 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://gifheagagrfxcbriicwo.supabase.co; img-src 'self' data:; object-src 'none'; base-uri 'none'">
   <title>上下班打卡</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="style.css">
   <script src="common.js"></script>
   <script src="app.js" defer></script>
@@ -14,7 +16,7 @@
 <body>
   <div class="wrap">
     <header>
-      <div class="brand"><h1>上下班打卡</h1><a href="admin.html">管理後台</a></div>
+      <div class="brand"><h1>上下班打卡</h1><a href="admin.html">管理後台</a><button type="button" id="install" class="small">安裝到桌面</button></div>
       <div id="themePicker" class="theme"></div>
     </header>
 
@@ -58,5 +60,13 @@
       </section>
     </main>
   </div>
+  <dialog id="installHelp">
+    <form method="dialog">
+      <h2>把打卡頁放到桌面</h2>
+      <p id="installSteps"></p>
+      <p class="muted">如果之前已經安裝過，直接從桌面或開始功能表打開「上下班打卡」就可以了。</p>
+      <div class="dialogButtons"><button class="primary">知道了</button></div>
+    </form>
+  </dialog>
 </body>
 </html>

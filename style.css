@@ -52,7 +52,7 @@ a { color: var(--accent); }
 .muted { color: var(--muted); font-size: .9rem; }
 
 header { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; margin-bottom: 20px; }
-.brand { display: flex; align-items: baseline; gap: 16px; }
+.brand { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 16px; }
 .theme { display: flex; align-items: center; gap: 4px; }
 .dot { width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; display: grid; place-items: center; }
 .dot::before { content: ""; width: 18px; height: 18px; border-radius: 50%; background: oklch(76% calc(.08 * var(--c)) var(--h)); }

@@ -82,6 +82,32 @@ $('#form').addEventListener('submit', (e) => e.preventDefault());
   if (!e.repeat) punch('auto');
 }));
 
+// ---------- 安裝到桌面 ----------
+const installButton = $('#install');
+let installPrompt = null; // Edge、Chrome 允許安裝時會提供
+installButton.hidden = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; });
+window.addEventListener('appinstalled', () => { installPrompt = null; installButton.hidden = true; });
+
+function installSteps() {
+  const ua = navigator.userAgent;
+  if (/iPhone|iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return '請用 Safari 打開這一頁，按「分享」按鈕，再選「加入主畫面」。';
+  if (/Android/.test(ua)) return '請用 Chrome 打開這一頁，按右上角「⋮」，再選「加到主畫面」。';
+  if (/Edg\//.test(ua)) return '請按右上角「⋯」，在「更多工具」或「應用程式」裡選「將此網站安裝為應用程式」，並勾選建立桌面捷徑。';
+  return '請用 Edge 或 Chrome 打開這一頁，從右上角選單選「安裝」或「建立捷徑」。';
+}
+
+installButton.addEventListener('click', async () => {
+  if (installPrompt) {
+    const prompt = installPrompt;
+    installPrompt = null; // 每次只能用一次，瀏覽器之後會再提供新的
+    await prompt.prompt();
+    return;
+  }
+  $('#installSteps').textContent = installSteps();
+  $('#installHelp').showModal();
+});
+
 // ---------- 快捷按鈕 ----------
 const FIXED_CODE = 'A001';
 let codes = store.get('clock_codes', []);
