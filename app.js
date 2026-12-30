@@ -21,7 +21,7 @@ async function refresh() {
   try {
     const home = await rpc('clock_home');
     box.className = `notice ${home.allowed ? 'good' : 'bad'}`;
-    box.textContent = home.allowed ? '已連上公司網路，可以打卡' : '目前不在公司網路，無法打卡';
+    box.textContent = home.allowed ? `已連上「${home.site}」的網路，可以打卡` : '目前不在公司網路，無法打卡';
     $('#feed').replaceChildren(...home.feed.map((r) => el('li', {},
       el('time', {}, r.time), el('span', {}, r.name), el('span', { class: 'tag' }, TYPE_LABEL[r.type]))));
     $('#feedEmpty').hidden = home.feed.length > 0;

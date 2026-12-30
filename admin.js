@@ -117,7 +117,22 @@ function employeeSelect(first) {
     info.employees.map((e) => el('option', { value: e.id }, `${e.code} ${e.name}${e.active ? '' : '（停用）'}`)));
 }
 
-const reload = async () => { info = await call('overview'); };
+// ---------- 據點：每個據點有自己的網路、員工和上下班規則 ----------
+const SITE_KEY = 'clock_site';
+const reload = async () => {
+  info = await call('overview', { p_site: store.get(SITE_KEY, null) });
+  store.set(SITE_KEY, info.site); // 記住的據點如果已被刪除，後端會改給第一個
+};
+const siteCall = (name, args = {}) => call(name, { ...args, p_site: info.site });
+const siteName = (id = info.site) => (info.sites.find((s) => s.id === id) || {}).name || '';
+const fileName = (name) => `${siteName().replace(/[\\/:*?"<>|]/g, '_')}_${name}`;
+
+function siteBar() {
+  const select = el('select', { onchange: () => run(select, () => { store.set(SITE_KEY, Number(select.value)); return openTab(currentTab); }) },
+    info.sites.map((s) => el('option', { value: s.id }, s.name)));
+  select.value = info.site;
+  return el('div', { class: 'bar' }, el('label', {}, '目前管理的據點', select));
+}
 
 // ---------- 各分頁 ----------
 const TABS = {
@@ -125,12 +140,12 @@ const TABS = {
     const out = el('div');
     let rows = [];
     const query = async () => {
-      rows = await call('alerts', { p_from: range.from.value || null, p_to: range.to.value || null });
+      rows = await siteCall('alerts', { p_from: range.from.value || null, p_to: range.to.value || null });
       out.replaceChildren(table(['日期', '代號', '姓名', '異常', '說明'],
         rows.map((r) => [r.date, r.code, r.name, el('span', { class: 'tag bad' }, r.kind), r.detail]), '這段期間沒有異常'));
     };
     const range = rangeBar(query);
-    range.bar.append(btn('匯出 CSV', () => downloadCsv(`異常提醒_${range.name()}`,
+    range.bar.append(btn('匯出 CSV', () => downloadCsv(fileName(`異常提醒_${range.name()}`),
       [['日期', '員工代號', '姓名', '異常', '說明'], ...rows.map((r) => [r.date, r.code, r.name, r.kind, r.detail])])));
     view.append(el('section', { class: 'card panel' }, el('h2', {}, '異常提醒'), range.bar, out));
     await query();
@@ -141,7 +156,7 @@ const TABS = {
     const who = employeeSelect('全部員工');
     let rows = [];
     const query = async () => {
-      rows = await call('records', { p_from: range.from.value || null, p_to: range.to.value || null, p_employee: who.value ? Number(who.value) : null });
+      rows = await siteCall('records', { p_from: range.from.value || null, p_to: range.to.value || null, p_employee: who.value ? Number(who.value) : null });
       out.replaceChildren(table(['日期', '時間', '代號', '姓名', '類型', '備註', '來源', '打卡 IP', ''],
         rows.map((r) => [r.date, r.time, r.code, r.name, el('span', { class: 'tag' }, TYPE_LABEL[r.type]), el('td', { class: 'wrapText' }, r.note),
           r.source === 'admin' ? el('span', { class: 'tag good' }, SOURCE.admin) : SOURCE.self, r.ip,
@@ -155,7 +170,7 @@ const TABS = {
     const range = rangeBar(query, [el('label', {}, '員工', who)]);
     range.bar.append(btn('匯出 CSV', async () => {
       await query();
-      downloadCsv(`打卡紀錄_${range.name()}`, [['員工代號', '姓名', '類型', '日期', '時間', '備註', '來源'],
+      downloadCsv(fileName(`打卡紀錄_${range.name()}`), [['員工代號', '姓名', '類型', '日期', '時間', '備註', '來源'],
         ...rows.map((r) => [r.code, r.name, TYPE_LABEL[r.type], r.date, r.time, r.note, SOURCE[r.source]])]);
     }));
 
@@ -185,7 +200,7 @@ const TABS = {
     let rows = [];
     const query = async () => {
       if (!month.value) throw new Error('請選擇月份');
-      rows = await call('month', { p_month: `${month.value}-01` });
+      rows = await siteCall('month', { p_month: `${month.value}-01` });
       out.replaceChildren(table(['代號', '姓名', '出勤天數', '工時', '遲到次數', '早退次數', '缺卡天數'],
         rows.map((r) => [r.code, r.name, String(r.days), minutesText(r.minutes), String(r.late), String(r.early), String(r.incomplete)]), '沒有員工資料'));
     };
@@ -193,7 +208,7 @@ const TABS = {
       el('div', { class: 'bar' }, el('label', {}, '月份', month), btn('查詢', query, 'primary'),
         btn('匯出 CSV', async () => {
           await query();
-          downloadCsv(`月報_${month.value}`, [['員工代號', '姓名', '出勤天數', '工時（小時）', '遲到次數', '早退次數', '缺卡天數'],
+          downloadCsv(fileName(`月報_${month.value}`), [['員工代號', '姓名', '出勤天數', '工時（小時）', '遲到次數', '早退次數', '缺卡天數'],
             ...rows.map((r) => [r.code, r.name, r.days, (r.minutes / 60).toFixed(2), r.late, r.early, r.incomplete])]);
         })),
       out, el('p', { class: 'muted' }, '缺卡的日子（沒有上班卡或下班卡）算不出工時，補登後會自動算進去。')));
@@ -210,7 +225,7 @@ const TABS = {
       el('section', { class: 'card panel' }, el('h2', {}, '新增員工'),
         el('div', { class: 'bar' }, el('label', {}, '員工代號', code), el('label', {}, '姓名', name), el('label', {}, 'PIN（4 到 8 位數字）', pin),
           btn('新增', async () => {
-            await call('employee_add', { p_code: code.value, p_name: name.value, p_pin: pin.value });
+            await siteCall('employee_add', { p_code: code.value, p_name: name.value, p_pin: pin.value });
             toast('已新增員工');
             await refresh();
           }, 'primary'))),
@@ -235,14 +250,14 @@ const TABS = {
 
   network: ['公司網路', async (view) => {
     const label = el('input', { maxlength: 40, placeholder: '例如：辦公室 Wi-Fi' });
-    view.append(el('section', { class: 'card panel' }, el('h2', {}, '公司網路白名單'),
+    view.append(el('section', { class: 'card panel' }, el('h2', {}, `「${siteName()}」的公司網路`),
       el('p', {}, '後端看到的目前 IP：', el('strong', {}, info.ip || '讀不到'), ' ',
-        el('span', { class: `tag ${info.ip_allowed ? 'good' : 'bad'}` }, info.ip_allowed ? '已在白名單' : '不在白名單')),
+        el('span', { class: `tag ${info.ip_site === info.site ? 'good' : 'bad'}` }, info.ip_site === info.site ? '已加入這個據點' : info.ip_site ? `屬於「${siteName(info.ip_site)}」` : '還沒加入')),
       el('div', { class: 'bar' }, el('label', {}, '名稱（選填）', label),
         btn('把目前網路設為公司網路', async () => {
-          if (!await ask('設為公司網路', { message: `要把 ${info.ip} 加入白名單嗎？請確認你現在用的是公司的網路，不是手機行動網路或家裡的網路。`, confirm: '加入' })) return;
-          const r = await call('network_add', { p_label: label.value });
-          toast(r.added ? `已加入 ${r.net}` : `${r.net} 已經在白名單裡了`);
+          if (!await ask('設為公司網路', { message: `要把 ${info.ip} 加入「${siteName()}」嗎？請確認你現在用的是「${siteName()}」的網路，不是手機行動網路或家裡的網路。`, confirm: '加入' })) return;
+          const r = await siteCall('network_add', { p_label: label.value });
+          toast(r.added ? `已加入 ${r.net}` : `${r.net} 已經加入過了`);
           await openTab('network');
         }, 'primary')),
       table(['IP', '名稱', '加入時間', ''], info.networks.map((n) => [n.net, n.label, n.created,
@@ -251,8 +266,38 @@ const TABS = {
             if (!await ask('刪除公司網路', { message: `刪除 ${n.net} 後，從這個網路就不能打卡了。`, confirm: '刪除', danger: true })) return;
             await call('network_delete', { p_id: n.id });
             await openTab('network');
-          }, 'small danger'))]), '白名單是空的，目前所有人都不能打卡'),
+          }, 'small danger'))]), '還沒有加入網路，這個據點目前不能打卡'),
       el('p', { class: 'muted' }, 'IPv6 會以整個網段（/64）加入，因為同一間公司的每台電腦 IPv6 都不同。如果公司的 IP 會變動，某天突然全部不能打卡時，回到這裡重新按一次即可。')));
+  }],
+
+  sites: ['據點管理', async (view) => {
+    const name = el('input', { maxlength: 30, placeholder: '例如：台中分店' });
+    const enter = (id, tab) => { store.set(SITE_KEY, id); return openTab(tab); };
+    view.append(
+      el('section', { class: 'card panel' }, el('h2', {}, '新增據點'),
+        el('div', { class: 'bar' }, el('label', {}, '據點名稱', name),
+          btn('新增', async () => {
+            const id = await call('site_add', { p_name: name.value });
+            toast('已新增據點，請設定上下班時間');
+            await enter(id, 'settings');
+          }, 'primary')),
+        el('p', { class: 'muted' }, '新增後要做三件事：到「設定」改上下班時間、到「員工名單」新增員工，再用那個據點的電腦登入後台，到「公司網路」加入網路。')),
+      el('section', { class: 'card panel' }, el('h2', {}, '所有據點'),
+        table(['名稱', '網路', '員工', '上下班時間', ''], info.sites.map((s) => [s.name,
+          s.networks ? `${s.networks} 個` : el('span', { class: 'tag bad' }, '未設定'), `${s.employees} 人`, `${s.work_start}–${s.work_end}`,
+          el('div', { class: 'rowButtons' },
+            btn('管理', () => enter(s.id, 'employees'), 'small'),
+            btn('改名', async () => {
+              const a = await ask('修改據點名稱', { fields: [{ label: '名稱', value: s.name, max: 30 }] });
+              if (a) { await call('site_rename', { p_site: s.id, p_name: a[0] }); toast('已修改'); await openTab('sites'); }
+            }, 'small'),
+            info.sites.length > 1 && !s.employees ? btn('刪除', async () => {
+              if (!await ask('刪除據點', { message: `要刪除「${s.name}」和它的公司網路設定嗎？刪除後無法復原。`, confirm: '刪除', danger: true })) return;
+              await call('site_delete', { p_site: s.id });
+              toast('已刪除');
+              await openTab('sites');
+            }, 'small danger') : null)]), ''),
+        el('p', { class: 'muted' }, '員工打卡時，系統會依照他連的網路自動判斷據點，所以一個網路只能屬於一個據點，員工也只能在自己的據點打卡。有員工資料的據點不能刪除。')));
   }],
 
   settings: ['設定', async (view) => {
@@ -267,19 +312,19 @@ const TABS = {
     });
     const pins = [0, 1, 2].map(() => el('input', { class: 'pin', inputmode: 'numeric', maxlength: 12, autocomplete: 'off' }));
     view.append(
-      el('section', { class: 'card panel' }, el('h2', {}, '上下班規則'),
+      el('section', { class: 'card panel' }, el('h2', {}, `「${siteName()}」的上下班規則`),
         el('div', { class: 'bar' }, el('label', {}, '上班時間', start), el('label', {}, '下班時間', end),
           el('label', {}, '遲到寬限（分鐘）', grace), el('label', {}, '外出上限（分鐘）', out)),
         el('div', { class: 'muted' }, '上班日（其他日子不算遲到、早退或缺勤）'), el('div', { class: 'days' }, days.map((d) => d.node)),
         el('p', {}, btn('儲存設定', async () => {
-          await call('settings_save', { p_start: start.value || null, p_end: end.value || null,
+          await siteCall('settings_save', { p_start: start.value || null, p_end: end.value || null,
             p_grace: grace.value === '' ? null : Number(grace.value), p_max_out: out.value === '' ? null : Number(out.value),
             p_workdays: days.flatMap((d, i) => (d.box.checked ? [i + 1] : [])) });
           toast('設定已儲存');
           await openTab('settings');
         }, 'primary')),
         el('p', { class: 'muted' }, '改設定後，過去的遲到、早退也會用新規則重新計算；需要保留舊結果請先匯出月報。')),
-      el('section', { class: 'card panel' }, el('h2', {}, '修改管理者 PIN'),
+      el('section', { class: 'card panel' }, el('h2', {}, '修改管理者 PIN（所有據點共用）'),
         el('div', { class: 'bar' }, el('label', {}, '目前的 PIN', pins[0]), el('label', {}, '新的 PIN（6 到 12 位）', pins[1]), el('label', {}, '再輸入一次', pins[2]),
           btn('修改', async () => {
             if (pins[1].value !== pins[2].value) throw new Error('兩次輸入的新 PIN 不一樣');
@@ -302,7 +347,7 @@ async function openTab(id) {
     ...Object.entries(TABS).map(([key, [label]]) => el('button', { type: 'button', role: 'tab', 'aria-selected': String(key === currentTab), onclick: (e) => run(e.currentTarget, () => openTab(key)) }, label)),
     btn('登出', async () => { await call('logout'); showLogin(); }));
   const page = el('div');
-  $('#view').replaceChildren(page);
+  $('#view').replaceChildren(...(id === 'sites' ? [page] : [siteBar(), page]));
   await TABS[id][1](page);
 }
 
