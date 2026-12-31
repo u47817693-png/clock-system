@@ -3,6 +3,7 @@
 -- 執行身分需能建立資料表與函式（SQL Editor 預設即可）。
 
 begin;
+set local lock_timeout = '5s';
 
 do $$
 declare
@@ -54,16 +55,25 @@ create unique index if not exists clock_correction_requests_pending_uidx
 create index if not exists clock_correction_requests_site_status_idx
   on public.clock_correction_requests (site_id, status, created_at desc);
 
+create index if not exists clock_correction_requests_employee_idx
+  on public.clock_correction_requests (employee_id, created_at desc);
+create index if not exists clock_correction_requests_record_idx
+  on public.clock_correction_requests (record_id);
+
 alter table public.clock_correction_requests enable row level security;
 revoke all on table public.clock_correction_requests from public, anon, authenticated;
 revoke all on sequence public.clock_correction_requests_id_seq from public, anon, authenticated;
 
--- 內部工具：不開放給前端直接呼叫
+-- 內部工具：不開放給前端直接呼叫。驗證與鎖定沿用 clock_punch 的 clock_private 函式。
 create or replace function public.clock_correction_fail(p_message text, p_hint text default null)
 returns void
 language plpgsql
+set search_path = ''
 as $$
 begin
+  if p_hint is null then
+    raise exception '%', p_message using errcode = 'P0001';
+  end if;
   raise exception '%', p_message using errcode = 'P0001', hint = p_hint;
 end;
 $$;
@@ -72,177 +82,62 @@ create or replace function public.clock_correction_now()
 returns timestamp
 language sql
 stable
+set search_path = ''
 as $$
   select timezone('Asia/Taipei', now());
 $$;
 
-create or replace function public.clock_correction_client_ip()
-returns inet
-language plpgsql
-stable
-as $$
-declare
-  headers json;
-  raw text;
-begin
-  begin
-    headers := current_setting('request.headers', true)::json;
-  exception when others then
-    return null;
-  end;
-  raw := coalesce(
-    nullif(headers ->> 'cf-connecting-ip', ''),
-    nullif(split_part(coalesce(headers ->> 'x-forwarded-for', ''), ',', 1), ''),
-    nullif(headers ->> 'x-real-ip', '')
-  );
-  if raw is null or btrim(raw) = '' then
-    return null;
-  end if;
-  return btrim(raw)::inet;
-exception when others then
-  return null;
-end;
-$$;
-
-create or replace function public.clock_correction_on_company_network(p_site bigint)
-returns boolean
-language plpgsql
-stable
-security definer
-set search_path = public
-as $$
-declare
-  ip inet := public.clock_correction_client_ip();
-  net_text text;
-begin
-  if ip is null then
-    return false;
-  end if;
-  for net_text in
-    select n.net from public.clock_networks n where n.site_id = p_site
-  loop
-    begin
-      if ip = net_text::inet or ip <<= net_text::cidr then
-        return true;
-      end if;
-    exception when others then
-      if host(ip) = net_text then
-        return true;
-      end if;
-    end;
-  end loop;
-  return false;
-end;
-$$;
-
-create or replace function public.clock_correction_pin_ok(p_hash text, p_pin text)
-returns boolean
-language plpgsql
-stable
-security definer
-set search_path = public, extensions
-as $$
-declare
-  hashed text;
-begin
-  if p_hash is null or p_pin is null or p_pin = '' then
-    return false;
-  end if;
-  -- bcrypt / 其他 crypt 格式
-  if p_hash like '$%' then
-    begin
-      return crypt(p_pin, p_hash) = p_hash;
-    exception when others then
-      return false;
-    end;
-  end if;
-  -- 常見雜湊：只比對 PIN 本身，避免誤用其他規則
-  begin
-    hashed := encode(digest(p_pin, 'sha256'), 'hex');
-    if lower(p_hash) = hashed then return true; end if;
-    hashed := encode(digest(convert_to(p_pin, 'UTF8'), 'sha256'), 'hex');
-    if lower(p_hash) = hashed then return true; end if;
-  exception when others then
-    null;
-  end;
-  return false;
-end;
-$$;
-
-create or replace function public.clock_correction_attempt_key(p_code text)
-returns text
-language sql
-immutable
-as $$
-  select upper(btrim(p_code));
-$$;
-
-create or replace function public.clock_correction_locked(p_code text)
-returns boolean
-language sql
-stable
-security definer
-set search_path = public
-as $$
-  select count(*) >= 5
-  from public.clock_attempts a
-  where a.key = public.clock_correction_attempt_key(p_code)
-    and a.at > now() - interval '15 minutes';
-$$;
-
-create or replace function public.clock_correction_note_fail(p_code text)
-returns void
+-- 驗證失敗時回傳錯誤，讓外層 RPC 正常結束，保留失敗次數（丟出例外會使交易回復）。
+create or replace function public.clock_correction_auth_employee(
+  p_code text,
+  p_pin text,
+  out employee public.clock_employees,
+  out error text
+)
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
-  kind_value text;
+  v_site bigint := clock_private.current_site();
+  v_code text := upper(btrim(coalesce(p_code, '')));
+  v_key text;
+  v_hash text;
 begin
-  select a.kind into kind_value
-  from public.clock_attempts a
-  where a.key = public.clock_correction_attempt_key(p_code)
-  order by a.at desc
-  limit 1;
-  if kind_value is null then
-    select a.kind into kind_value from public.clock_attempts a order by a.at desc limit 1;
-  end if;
-  insert into public.clock_attempts(kind, key, at)
-  values (coalesce(kind_value, 'employee'), public.clock_correction_attempt_key(p_code), now());
-exception when others then
-  -- 既有鎖定表若有額外必填欄位，至少不要讓申請流程整個壞掉
-  null;
-end;
-$$;
-
-create or replace function public.clock_correction_auth_employee(p_code text, p_pin text)
-returns public.clock_employees
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  emp public.clock_employees;
-begin
-  if p_code is null or btrim(p_code) = '' then
+  if v_code = '' then
     perform public.clock_correction_fail('請輸入員工代號');
   end if;
   if p_pin is null or p_pin = '' then
     perform public.clock_correction_fail('請輸入 PIN');
   end if;
-  if public.clock_correction_locked(p_code) then
-    perform public.clock_correction_fail('PIN 錯誤次數過多，請稍後再試或請管理者重設 PIN');
+  if v_site is null then
+    error := '目前不在公司網路，無法使用補打卡申請';
+    return;
   end if;
 
-  select * into emp
-  from public.clock_employees e
-  where upper(e.code) = upper(btrim(p_code));
-
-  if emp.id is null or not emp.active or not public.clock_correction_pin_ok(emp.pin_hash, p_pin) then
-    perform public.clock_correction_note_fail(p_code);
-    perform public.clock_correction_fail('員工代號或 PIN 錯誤');
+  v_code := left(v_code, 20);
+  v_key := v_site || ':' || v_code;
+  perform pg_advisory_xact_lock(hashtext('clock_emp:' || v_key));
+  if clock_private.locked('emp', v_key) then
+    error := 'PIN 錯誤次數過多，請 10 分鐘後再試，或請管理者重設 PIN';
+    return;
   end if;
-  return emp;
+
+  select * into employee from public.clock_employees e where e.site_id = v_site and e.code = v_code;
+  v_hash := coalesce(employee.pin_hash, extensions.gen_salt('bf', 8));
+  if extensions.crypt(left(p_pin, 72), v_hash) is distinct from employee.pin_hash then
+    perform clock_private.fail('emp', v_key);
+    employee := null;
+    error := '員工代號或 PIN 錯誤';
+    return;
+  end if;
+
+  delete from public.clock_attempts where kind = 'emp' and key = v_key;
+  if not employee.active then
+    employee := null;
+    error := '此員工已停用，請洽管理者';
+    return;
+  end if;
 end;
 $$;
 
@@ -250,11 +145,11 @@ create or replace function public.clock_correction_require_admin(p_token text)
 returns void
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 begin
   -- 沿用既有後台登入檢查：token 無效時會丟出「登入已過期」
-  perform public.clock_admin_overview(p_token, null);
+  perform clock_private.require_admin(p_token);
 end;
 $$;
 
@@ -270,18 +165,25 @@ create or replace function public.clock_correction_submit(
 returns json
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   emp public.clock_employees;
   today date := public.clock_correction_now()::date;
   now_time time := public.clock_correction_now()::time;
   new_id bigint;
+  auth_error text;
+  auth_result record;
 begin
-  emp := public.clock_correction_auth_employee(p_code, p_pin);
-
-  if not public.clock_correction_on_company_network(emp.site_id) then
-    return json_build_object('ok', false, 'error', '目前不在公司網路，無法送出補打卡申請');
+  select a.* into auth_result
+  from public.clock_correction_auth_employee(p_code, p_pin) a;
+  emp := auth_result.employee;
+  auth_error := auth_result.error;
+  if auth_error is not null then
+    return json_build_object('ok', false, 'error', auth_error);
+  end if;
+  if emp.id is null then
+    raise exception '員工驗證失敗';
   end if;
   if p_type is null or p_type not in ('in', 'out', 'break_out', 'break_back') then
     return json_build_object('ok', false, 'error', '請選擇打卡類型');
@@ -297,6 +199,9 @@ begin
   end if;
   if p_reason is null or char_length(btrim(p_reason)) < 2 then
     return json_build_object('ok', false, 'error', '請填寫補打卡原因');
+  end if;
+  if char_length(btrim(p_reason)) > 200 then
+    return json_build_object('ok', false, 'error', '補打卡原因最多 200 字');
   end if;
   if exists (
     select 1 from public.clock_correction_requests r
@@ -321,12 +226,25 @@ create or replace function public.clock_correction_list(p_code text, p_pin text)
 returns json
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   emp public.clock_employees;
+  auth_error text;
+  auth_result record;
 begin
-  emp := public.clock_correction_auth_employee(p_code, p_pin);
+  select a.* into auth_result
+  from public.clock_correction_auth_employee(p_code, p_pin) a;
+  emp := auth_result.employee;
+  auth_error := auth_result.error;
+  if auth_error is not null then
+    -- 回傳 HTTP 錯誤以顯示訊息，同時保留失敗次數
+    perform set_config('response.status', '400', true);
+    return json_build_object('code', 'P0001', 'message', auth_error);
+  end if;
+  if emp.id is null then
+    raise exception '員工驗證失敗';
+  end if;
   return coalesce((
     select json_agg(row_to_json(x) order by x.created_at desc)
     from (
@@ -358,7 +276,7 @@ create or replace function public.clock_admin_corrections(
 returns json
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 begin
   perform public.clock_correction_require_admin(p_token);
@@ -393,7 +311,7 @@ create or replace function public.clock_admin_correction_pending_count(p_token t
 returns integer
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 begin
   perform public.clock_correction_require_admin(p_token);
@@ -415,7 +333,7 @@ create or replace function public.clock_admin_correction_decide(
 returns json
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   req public.clock_correction_requests;
@@ -431,6 +349,9 @@ begin
   if req.status <> 'pending' then
     perform public.clock_correction_fail('這筆申請已經審核過了');
   end if;
+  if p_approve is null then
+    perform public.clock_correction_fail('請選擇核准或退回');
+  end if;
 
   if not p_approve then
     update public.clock_correction_requests
@@ -441,7 +362,7 @@ begin
     return json_build_object('ok', true, 'status', 'rejected');
   end if;
 
-  note_text := left('補打卡申請：' || req.reason || case when nullif(btrim(coalesce(p_note, '')), '') is null then '' else '／' || btrim(p_note) end, 200);
+  note_text := btrim(left('補打卡申請：' || req.reason || case when nullif(btrim(coalesce(p_note, '')), '') is null then '' else '／' || btrim(p_note) end, 200));
 
   perform public.clock_admin_record_add(
     p_token,
@@ -476,20 +397,22 @@ $$;
 
 revoke all on function public.clock_correction_fail(text, text) from public, anon, authenticated;
 revoke all on function public.clock_correction_now() from public, anon, authenticated;
-revoke all on function public.clock_correction_client_ip() from public, anon, authenticated;
-revoke all on function public.clock_correction_on_company_network(bigint) from public, anon, authenticated;
-revoke all on function public.clock_correction_pin_ok(text, text) from public, anon, authenticated;
-revoke all on function public.clock_correction_attempt_key(text) from public, anon, authenticated;
-revoke all on function public.clock_correction_locked(text) from public, anon, authenticated;
-revoke all on function public.clock_correction_note_fail(text) from public, anon, authenticated;
 revoke all on function public.clock_correction_auth_employee(text, text) from public, anon, authenticated;
 revoke all on function public.clock_correction_require_admin(text) from public, anon, authenticated;
 
-grant execute on function public.clock_correction_submit(text, text, date, text, time, text) to anon, authenticated;
-grant execute on function public.clock_correction_list(text, text) to anon, authenticated;
-grant execute on function public.clock_admin_corrections(text, bigint, text) to anon, authenticated;
-grant execute on function public.clock_admin_correction_pending_count(text, bigint) to anon, authenticated;
-grant execute on function public.clock_admin_correction_decide(text, bigint, boolean, text) to anon, authenticated;
+revoke all on function public.clock_correction_submit(text, text, date, text, time, text) from public, anon, authenticated;
+revoke all on function public.clock_correction_list(text, text) from public, anon, authenticated;
+revoke all on function public.clock_admin_corrections(text, bigint, text) from public, anon, authenticated;
+revoke all on function public.clock_admin_correction_pending_count(text, bigint) from public, anon, authenticated;
+revoke all on function public.clock_admin_correction_decide(text, bigint, boolean, text) from public, anon, authenticated;
+
+grant execute on function public.clock_correction_submit(text, text, date, text, time, text) to anon, service_role;
+grant execute on function public.clock_correction_list(text, text) to anon, service_role;
+grant execute on function public.clock_admin_corrections(text, bigint, text) to anon, service_role;
+grant execute on function public.clock_admin_correction_pending_count(text, bigint) to anon, service_role;
+grant execute on function public.clock_admin_correction_decide(text, bigint, boolean, text) to anon, service_role;
+
+notify pgrst, 'reload schema';
 
 commit;
 
