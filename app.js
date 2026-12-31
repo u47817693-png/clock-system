@@ -97,7 +97,13 @@ function installSteps() {
   return '請用 Edge 或 Chrome 打開這一頁，從右上角選單選「安裝」或「建立捷徑」。';
 }
 
+const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
 installButton.addEventListener('click', async () => {
+  // 剛打開頁面時，瀏覽器可能還在準備安裝功能，先等一下
+  installButton.disabled = true;
+  for (let i = 0; i < 15 && !installPrompt && 'onbeforeinstallprompt' in window; i += 1) await wait(200);
+  installButton.disabled = false;
   if (installPrompt) {
     const prompt = installPrompt;
     installPrompt = null; // 每次只能用一次，瀏覽器之後會再提供新的
@@ -105,8 +111,11 @@ installButton.addEventListener('click', async () => {
     return;
   }
   $('#installSteps').textContent = installSteps();
+  // Windows 上的其他瀏覽器：直接改用 Edge 開啟這一頁
+  $('#openEdge').hidden = !/Windows/.test(navigator.userAgent) || /Edg\//.test(navigator.userAgent);
   $('#installHelp').showModal();
 });
+$('#openEdge').addEventListener('click', () => { location.href = `microsoft-edge:${location.href.split('#')[0]}`; });
 
 // ---------- 快捷按鈕 ----------
 const FIXED_CODE = 'A001';

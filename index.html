@@ -11,7 +11,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="style.css?v=3">
   <script src="common.js?v=3"></script>
-  <script src="app.js?v=3" defer></script>
+  <script src="app.js?v=4" defer></script>
 </head>
 <body>
   <div class="wrap">
@@ -65,7 +65,7 @@
       <h2>把打卡頁放到桌面</h2>
       <p id="installSteps"></p>
       <p class="muted">如果之前已經安裝過，直接從桌面或開始功能表打開「上下班打卡」就可以了。</p>
-      <div class="dialogButtons"><button class="primary">知道了</button></div>
+      <div class="dialogButtons"><button>知道了</button><button type="button" id="openEdge" class="primary" hidden>用 Edge 開啟</button></div>
     </form>
   </dialog>
 </body>
