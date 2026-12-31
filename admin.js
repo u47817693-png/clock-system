@@ -235,7 +235,7 @@ const TABS = {
     };
     const draw = () => out.replaceChildren(table(['日期', '時間', '代號', '姓名', '類型', '備註', '來源', '打卡 IP', ''],
       visible().map((r) => [r.date, r.time, r.code, r.name, el('span', { class: `tag ${r.type}` }, TYPE_LABEL[r.type]), el('td', { class: 'wrapText' }, r.note),
-        r.source === 'admin' ? el('span', { class: 'tag good' }, SOURCE.admin) : SOURCE.self, r.ip,
+        r.source === 'admin' ? el('span', { class: 'tag good' }, String(r.note || '').startsWith('補打卡申請') ? '補打卡' : SOURCE.admin) : SOURCE.self, r.ip,
         r.source === 'admin' ? btn('撤銷', async () => {
           if (!await ask('撤銷補登', { message: `要撤銷 ${r.name} ${r.date} ${r.time} 的${TYPE_LABEL[r.type]}補登嗎？`, confirm: '撤銷', danger: true })) return;
           await call('record_void', { p_id: r.id });
@@ -308,6 +308,55 @@ const TABS = {
     view.append(el('section', { class: 'card panel' }, el('h2', {}, '日出勤與工時'), range.bar, stats, out,
       el('p', { class: 'muted' }, '工時依當日打卡順序估算，並扣除外出時間。正式月結仍以「月報」為準；缺上班或下班卡的日子不會列入合計工時。')));
     await query();
+  }],
+
+  corrections: ['補登申請', async (view) => {
+    const pendingBox = el('div');
+    const historyBox = el('div');
+    const drawRows = (rows, empty) => table(
+      ['申請時間', '代號', '姓名', '日期', '時間', '類型', '原因', '狀態', '管理者說明', ''],
+      rows.map((r) => [
+        r.created_at, r.code, r.name, r.date, r.time,
+        el('span', { class: `tag ${r.type}` }, TYPE_LABEL[r.type] || r.type),
+        el('td', { class: 'wrapText' }, r.reason),
+        el('span', { class: `tag ${r.status}` }, ({ pending: '待審核', approved: '已核准', rejected: '已退回' })[r.status] || r.status),
+        el('td', { class: 'wrapText' }, r.admin_note || '—'),
+        r.status === 'pending' ? el('div', { class: 'rowButtons' },
+          btn('核准', async () => {
+            const a = await ask('核准補打卡', { message: `要核准 ${r.name} ${r.date} ${r.time} 的${TYPE_LABEL[r.type]}嗎？核准後會寫入打卡紀錄。`, fields: [{ label: '管理者說明（選填）', max: 200 }], confirm: '核准' });
+            if (!a) return;
+            await call('correction_decide', { p_id: r.id, p_approve: true, p_note: a[0] });
+            toast('已核准並寫入打卡紀錄');
+            await refresh();
+          }, 'small primary'),
+          btn('退回', async () => {
+            const a = await ask('退回補打卡', { message: `要退回 ${r.name} ${r.date} ${r.time} 的申請嗎？`, fields: [{ label: '退回原因（選填）', max: 200 }], confirm: '退回', danger: true });
+            if (!a) return;
+            await call('correction_decide', { p_id: r.id, p_approve: false, p_note: a[0] });
+            toast('已退回');
+            await refresh();
+          }, 'small danger')) : '',
+      ]),
+      empty,
+    );
+    const refresh = async () => {
+      const pending = await siteRead('corrections', { p_status: 'pending' });
+      const history = await siteRead('corrections', { p_status: 'all' });
+      pendingBox.replaceChildren(drawRows(pending, '目前沒有待審核的補登申請'));
+      historyBox.replaceChildren(drawRows(history.filter((r) => r.status !== 'pending'), '還沒有審核紀錄'));
+    };
+    view.append(
+      el('section', { class: 'card panel' }, el('h2', {}, '待審核申請'), pendingBox),
+      el('section', { class: 'card panel' }, el('h2', {}, '審核紀錄'), historyBox,
+        el('p', { class: 'muted' }, '核准後會用與「手動補打卡」相同的方式寫入紀錄，並標示為補打卡。退回只記錄決定，不會改打卡資料。')),
+    );
+    try {
+      await refresh();
+    } catch (e) {
+      if (!isMissingRpc(e)) throw e;
+      pendingBox.replaceChildren(el('p', { class: 'notice' }, '補登申請尚未啟用。請先在 Supabase SQL Editor 執行 supabase_clock_correction_requests.sql，再重新整理這一頁。'));
+      historyBox.replaceChildren();
+    }
   }],
 
   month: ['月報', async (view) => {
@@ -471,11 +520,13 @@ async function openTab(id) {
   $('#boot').hidden = true;
   $('#login').hidden = true;
   $('#app').hidden = false;
+  let pendingCorrections = 0;
+  try { pendingCorrections = Number(await siteRead('correction_pending_count')) || 0; } catch (e) { if (!isMissingRpc(e) && e.relogin) throw e; }
   const tabButtons = Object.entries(TABS).map(([key, [label]]) => el('button', {
     type: 'button', role: 'tab', id: `tab-${key}`, 'aria-selected': String(key === currentTab),
     tabindex: key === currentTab ? '0' : '-1',
     onclick: (e) => run(e.currentTarget, () => openTab(key)),
-  }, label));
+  }, label, key === 'corrections' && pendingCorrections ? el('span', { class: 'badge' }, String(pendingCorrections)) : null));
   $('#tabs').replaceChildren(...tabButtons, btn('登出', async () => { await call('logout'); showLogin(); }));
   $('#tabs').onkeydown = (e) => {
     const keys = ['ArrowRight', 'ArrowLeft', 'Home', 'End'];

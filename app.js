@@ -261,3 +261,133 @@ document.addEventListener('keydown', (e) => {
   e.preventDefault();
   if (digit) useCode(value); else useNote(value);
 });
+
+// ---------- 補打卡申請 ----------
+const STATUS_LABEL = { pending: '待審核', approved: '已核准', rejected: '已退回' };
+const correctionDialog = $('#correctionDialog');
+const correctionStatusDialog = $('#correctionStatusDialog');
+
+function taipeiToday() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+}
+function taipeiNowTime() {
+  return new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
+}
+function shiftTaipeiDate(date, days) {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+function showCorrectionMessage(ok, text) {
+  const box = $('#correctionResult');
+  box.className = `notice ${ok ? 'good' : 'bad'}`;
+  box.textContent = text;
+  box.hidden = false;
+}
+
+function setCorrectionAvailable(available) {
+  $('#correctionUnavailable').hidden = available;
+  $('#correctionFields').hidden = !available;
+}
+
+async function probeCorrectionFeature() {
+  try {
+    await rpc('clock_correction_list', { p_code: '', p_pin: '' });
+    return true;
+  } catch (e) {
+    if (isMissingRpc(e)) return false;
+    return true; // 功能存在，只是驗證失敗
+  }
+}
+
+$('#openCorrection').addEventListener('click', async () => {
+  const today = taipeiToday();
+  $('#corrCode').value = code.value.trim();
+  $('#corrPin').value = pin.value;
+  $('#corrDate').value = today;
+  $('#corrDate').max = today;
+  $('#corrDate').min = shiftTaipeiDate(today, -30);
+  $('#corrTime').value = taipeiNowTime();
+  $('#corrReason').value = '';
+  $('#correctionResult').hidden = true;
+  correctionDialog.showModal();
+  const available = await probeCorrectionFeature();
+  setCorrectionAvailable(available);
+  if (available) $('#corrCode').focus();
+});
+$('#correctionClose').addEventListener('click', () => correctionDialog.close());
+$('#correctionStatusClose').addEventListener('click', () => correctionStatusDialog.close());
+
+$('#correctionForm').addEventListener('submit', (e) => e.preventDefault());
+$('#correctionSubmit').addEventListener('click', async () => {
+  const payload = {
+    p_code: $('#corrCode').value.trim(),
+    p_pin: $('#corrPin').value,
+    p_date: $('#corrDate').value,
+    p_type: $('#corrType').value,
+    p_time: $('#corrTime').value,
+    p_reason: $('#corrReason').value.trim(),
+  };
+  if (!payload.p_code) return showCorrectionMessage(false, '請輸入員工代號');
+  if (!payload.p_pin) return showCorrectionMessage(false, '請輸入 PIN');
+  if (!payload.p_date || !payload.p_time) return showCorrectionMessage(false, '請選擇日期與時間');
+  if (payload.p_reason.length < 2) return showCorrectionMessage(false, '請填寫補打卡原因');
+  const today = taipeiToday();
+  if (payload.p_date > today || (payload.p_date === today && payload.p_time > taipeiNowTime())) {
+    return showCorrectionMessage(false, '不能申請未來的時間');
+  }
+  if (payload.p_date < shiftTaipeiDate(today, -30)) return showCorrectionMessage(false, '只能申請最近 30 天內的補打卡');
+  $('#correctionSubmit').disabled = true;
+  try {
+    const r = await rpc('clock_correction_submit', payload);
+    if (!r || !r.ok) {
+      showCorrectionMessage(false, (r && r.error) || '申請失敗，請再試一次');
+      return;
+    }
+    $('#corrPin').value = '';
+    showCorrectionMessage(true, `${r.name} 的補打卡申請已送出，請等候管理者審核`);
+  } catch (e) {
+    if (isMissingRpc(e)) setCorrectionAvailable(false);
+    else showCorrectionMessage(false, e.message);
+  } finally {
+    $('#correctionSubmit').disabled = false;
+  }
+});
+
+async function loadMyCorrections() {
+  const list = $('#correctionStatusList');
+  list.replaceChildren(el('p', { class: 'muted' }, '讀取中…'));
+  correctionStatusDialog.showModal();
+  try {
+    const rows = await rpc('clock_correction_list', { p_code: $('#corrCode').value.trim() || code.value.trim(), p_pin: $('#corrPin').value || pin.value });
+    const items = Array.isArray(rows) ? rows : [];
+    if (!items.length) {
+      list.replaceChildren(el('p', { class: 'muted' }, '目前沒有補打卡申請'));
+      return;
+    }
+    list.replaceChildren(tableLike(items));
+  } catch (e) {
+    list.replaceChildren(el('p', { class: 'notice bad' }, isMissingRpc(e) ? '補打卡申請尚未啟用。請管理者先完成資料庫更新。' : e.message));
+  }
+}
+
+function tableLike(items) {
+  return el('div', { class: 'scroll' }, el('table', {},
+    el('thead', {}, el('tr', {}, ['日期', '時間', '類型', '狀態', '原因', '管理者說明'].map((h) => el('th', {}, h)))),
+    el('tbody', {}, items.map((r) => el('tr', {},
+      el('td', {}, r.date),
+      el('td', {}, r.time),
+      el('td', {}, TYPE_LABEL[r.type] || r.type),
+      el('td', {}, el('span', { class: `tag ${r.status}` }, STATUS_LABEL[r.status] || r.status)),
+      el('td', { class: 'wrapText' }, r.reason),
+      el('td', { class: 'wrapText' }, r.admin_note || '—'))))));
+}
+
+$('#correctionStatus').addEventListener('click', () => {
+  if (!$('#corrCode').value.trim() || !$('#corrPin').value) {
+    showCorrectionMessage(false, '請先輸入員工代號與 PIN，才能查看申請狀態');
+    return;
+  }
+  loadMyCorrections();
+});
