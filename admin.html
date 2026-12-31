@@ -4,24 +4,31 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://gifheagagrfxcbriicwo.supabase.co; img-src 'self' data:; object-src 'none'; base-uri 'none'">
+  <meta name="theme-color" content="#3d6f8f">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://gifheagagrfxcbriicwo.supabase.co; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; worker-src 'self'; manifest-src 'self'">
   <title>打卡管理後台</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=3">
-  <script src="common.js?v=3"></script>
-  <script src="admin.js?v=3" defer></script>
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="style.css?v=5">
+  <script src="common.js?v=5"></script>
+  <script src="admin.js?v=5" defer></script>
 </head>
 <body>
+  <a class="skip" href="#login">跳到登入</a>
   <div class="wrap">
     <header>
       <div class="brand"><h1>打卡管理後台</h1><a href="index.html">回打卡頁</a></div>
-      <div id="themePicker" class="theme"></div>
+      <div id="themePicker" class="theme" role="group" aria-label="畫面配色與深淺色"></div>
     </header>
+
+    <p id="boot" class="muted boot">載入中…</p>
 
     <form id="login" class="card login" autocomplete="off" hidden>
       <h2>管理者登入</h2>
-      <label>管理者 PIN
-        <input id="adminPin" class="pin" inputmode="numeric" maxlength="12" spellcheck="false">
+      <p class="muted">請輸入管理者 PIN。登入狀態只保留在這個分頁，關掉就會失效。</p>
+      <label for="adminPin">管理者 PIN
+        <input id="adminPin" class="pin" type="password" inputmode="numeric" maxlength="12" autocomplete="off" spellcheck="false">
       </label>
       <button class="primary">登入</button>
       <div id="loginError" class="notice bad" role="alert" hidden></div>
@@ -29,10 +36,13 @@
 
     <main id="app" hidden>
       <nav id="tabs" role="tablist" aria-label="後台功能"></nav>
-      <div id="view"></div>
+      <div id="view" role="tabpanel"></div>
     </main>
   </div>
-  <dialog id="dialog"></dialog>
+  <dialog id="dialog" aria-modal="true"></dialog>
   <div id="toast" class="notice" role="status" hidden></div>
+  <noscript>
+    <p class="notice bad">管理後台需要開啟 JavaScript 才能使用。</p>
+  </noscript>
 </body>
 </html>

@@ -4,69 +4,92 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://gifheagagrfxcbriicwo.supabase.co; img-src 'self' data:; object-src 'none'; base-uri 'none'">
+  <meta name="theme-color" content="#3d6f8f">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="打卡">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://gifheagagrfxcbriicwo.supabase.co; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; worker-src 'self'; manifest-src 'self'">
   <title>上下班打卡</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=3">
-  <script src="common.js?v=3"></script>
-  <script src="app.js?v=4" defer></script>
+  <link rel="stylesheet" href="style.css?v=5">
+  <script src="common.js?v=5"></script>
+  <script src="app.js?v=5" defer></script>
 </head>
 <body>
+  <a class="skip" href="#form">跳到打卡表單</a>
   <div class="wrap">
     <header>
-      <div class="brand"><h1>上下班打卡</h1><a href="admin.html">管理後台</a><button type="button" id="install" class="small">安裝到桌面</button></div>
-      <div id="themePicker" class="theme"></div>
+      <div class="brand">
+        <h1>上下班打卡</h1>
+        <a href="admin.html">管理後台</a>
+        <button type="button" id="install" class="small">安裝到桌面</button>
+      </div>
+      <div id="themePicker" class="theme" role="group" aria-label="畫面配色與深淺色"></div>
     </header>
 
     <main class="punch">
       <form id="form" class="card" autocomplete="off">
-        <div id="date" class="muted"></div>
-        <div id="time" class="time">--:--:--</div>
+        <div class="clockBlock">
+          <div id="date" class="muted"></div>
+          <div id="time" class="time" aria-live="off">--:--:--</div>
+          <p class="muted clockHint">打卡時間以伺服器為準，畫面時鐘僅供參考</p>
+        </div>
         <div id="network" class="notice" role="status">正在確認是否在公司網路…</div>
+        <div class="networkActions">
+          <button type="button" id="retryNetwork" class="small" hidden>重新檢查網路</button>
+        </div>
 
         <div class="two">
-          <label>員工代號
-            <input id="code" maxlength="20" autocapitalize="characters" spellcheck="false" autofocus>
+          <label for="code">員工代號
+            <input id="code" name="code" maxlength="20" autocapitalize="characters" autocomplete="off" spellcheck="false" autofocus>
           </label>
-          <label>PIN
-            <input id="pin" class="pin" inputmode="numeric" maxlength="8" spellcheck="false">
+          <label for="pin">PIN
+            <input id="pin" name="pin" class="pin" type="password" inputmode="numeric" maxlength="8" autocomplete="off" spellcheck="false">
           </label>
         </div>
-        <div id="codeChips" class="chips"></div>
+        <div id="codeChips" class="chips" aria-label="常用員工代號"></div>
 
         <div class="field">
-          <label>備註（選填）
-            <input id="note" maxlength="200">
+          <label for="note">備註（選填）
+            <input id="note" name="note" maxlength="200" autocomplete="off">
           </label>
-          <div id="noteChips" class="chips"></div>
+          <div id="noteChips" class="chips" aria-label="常用備註"></div>
         </div>
 
-        <div class="actions">
-          <button type="button" class="primary" data-type="in">上班</button>
-          <button type="button" class="primary" data-type="out">下班</button>
-          <button type="button" data-type="break_out">外出</button>
-          <button type="button" data-type="break_back">返回</button>
+        <div class="actions" role="group" aria-label="打卡動作">
+          <button type="button" class="punchBtn in" data-type="in">上班</button>
+          <button type="button" class="punchBtn out" data-type="out">下班</button>
+          <button type="button" class="punchBtn break" data-type="break_out">外出</button>
+          <button type="button" class="punchBtn back" data-type="break_back">返回</button>
         </div>
-        <p class="muted">按 Enter 會自動判斷：未上班→上班、上班中→下班、外出中→返回</p>
-        <div id="result" class="notice" role="alert" hidden></div>
+        <p class="muted">按 Enter 會自動判斷：未上班→上班、上班中→下班、外出中→返回。快捷鍵 Alt+1 可帶入常用代號。</p>
+        <div id="busy" class="notice" role="status" hidden>打卡處理中，請稍候…</div>
+        <div id="result" class="notice result" role="alert" hidden></div>
       </form>
 
-      <section class="card">
-        <h2>今天的打卡動態</h2>
+      <section class="card feedCard">
+        <div class="feedHead">
+          <h2>今天的打卡動態</h2>
+          <button type="button" id="refreshFeed" class="small">重新整理</button>
+        </div>
+        <div id="feedSummary" class="summary" hidden></div>
         <ul id="feed" class="feed"></ul>
         <p id="feedEmpty" class="muted">讀取中…</p>
       </section>
     </main>
   </div>
-  <dialog id="installHelp">
+  <dialog id="installHelp" aria-labelledby="installTitle">
     <form method="dialog">
-      <h2>把打卡頁放到桌面</h2>
+      <h2 id="installTitle">把打卡頁放到桌面</h2>
       <p id="installSteps"></p>
       <p class="muted">如果之前已經安裝過，直接從桌面或開始功能表打開「上下班打卡」就可以了。</p>
       <div class="dialogButtons"><button>知道了</button><button type="button" id="openEdge" class="primary" hidden>用 Edge 開啟</button></div>
     </form>
   </dialog>
+  <noscript>
+    <p class="notice bad">這個打卡頁需要開啟 JavaScript 才能使用。</p>
+  </noscript>
 </body>
 </html>
