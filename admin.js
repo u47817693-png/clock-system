@@ -27,6 +27,7 @@ function toast(message, ok = true) {
 function showLogin(message) {
   setToken(null);
   info = null;
+  $('#boot').hidden = true;
   $('#app').hidden = true;
   $('#view').replaceChildren();
   $('#login').hidden = false;
@@ -37,6 +38,7 @@ function showLogin(message) {
 }
 
 const call = (name, args = {}) => rpc(`clock_admin_${name}`, { p_token: token, ...args });
+const callRead = (name, args = {}) => rpcRead(`clock_admin_${name}`, { p_token: token, ...args });
 
 // 執行一個動作：處理錯誤、登入過期，並避免連點
 async function run(button, action) {
@@ -65,6 +67,7 @@ function ask(title, { message, fields = [], confirm = '確定', danger = false }
         el('button', { class: danger ? 'danger' : 'primary' }, confirm))));
     dialog.addEventListener('close', () => { dialog.replaceChildren(); resolve(answer); }, { once: true });
     dialog.showModal();
+    (inputs[0] || dialog.querySelector('button')).focus();
   });
 }
 
@@ -76,6 +79,61 @@ function table(headers, rows, empty) {
 }
 
 const SOURCE = { self: '員工打卡', admin: '管理者補登' };
+
+function summarizeDays(records, settings) {
+  const groups = new Map();
+  for (const r of records) {
+    const key = `${r.date}|${r.code}`;
+    if (!groups.has(key)) groups.set(key, { date: r.date, code: r.code, name: r.name, punches: [] });
+    groups.get(key).punches.push(r);
+  }
+  const workStart = parseClockSeconds(settings && settings.work_start);
+  const workEnd = parseClockSeconds(settings && settings.work_end);
+  const grace = Number(settings && settings.grace_minutes) || 0;
+  const workdays = (settings && settings.workdays) || [];
+  return [...groups.values()].map((g) => {
+    g.punches.sort((a, b) => String(a.time).localeCompare(String(b.time)) || (a.id || 0) - (b.id || 0));
+    let status = 'off';
+    let openAt = null;
+    let breakAt = null;
+    let worked = 0;
+    let breaked = 0;
+    let firstIn = '';
+    let lastOut = '';
+    const flags = [];
+    for (const p of g.punches) {
+      const t = parseClockSeconds(p.time);
+      if (t === null) { flags.push('時間格式異常'); continue; }
+      if (p.type === 'in') {
+        if (status !== 'off') flags.push('重複上班');
+        else { status = 'in'; openAt = t; if (!firstIn) firstIn = p.time; }
+      } else if (p.type === 'break_out') {
+        if (status !== 'in') flags.push('外出順序異常');
+        else { status = 'break'; breakAt = t; }
+      } else if (p.type === 'break_back') {
+        if (status !== 'break') flags.push('返回順序異常');
+        else { breaked += Math.max(0, t - breakAt); status = 'in'; breakAt = null; }
+      } else if (p.type === 'out') {
+        if (status === 'break') { breaked += Math.max(0, t - breakAt); flags.push('外出未返回就下班'); status = 'in'; breakAt = null; }
+        if (status !== 'in') flags.push('下班順序異常');
+        else { worked += Math.max(0, t - openAt); lastOut = p.time; status = 'off'; openAt = null; }
+      }
+    }
+    if (status === 'break') flags.push('外出未返回');
+    if (status !== 'off') flags.push('缺下班卡');
+    if (!firstIn) flags.push('缺上班卡');
+    const complete = Boolean(firstIn && lastOut && status === 'off');
+    const minutes = complete ? Math.max(0, Math.round((worked - breaked) / 60)) : 0;
+    const breakMinutes = Math.max(0, Math.round(breaked / 60));
+    if (complete && workdays.includes(weekdayFromDate(g.date))) {
+      const inSec = parseClockSeconds(firstIn);
+      const outSec = parseClockSeconds(lastOut);
+      if (workStart !== null && inSec !== null && inSec > workStart + grace * 60) flags.push('遲到');
+      if (workEnd !== null && outSec !== null && outSec < workEnd) flags.push('早退');
+    }
+    return { date: g.date, code: g.code, name: g.name, firstIn, lastOut, minutes, breakMinutes, complete, flags: [...new Set(flags)] };
+  }).sort((a, b) => a.date.localeCompare(b.date) || String(a.code).localeCompare(String(b.code)));
+}
 
 function csvText(rows) {
   const cell = (value) => {
@@ -107,8 +165,12 @@ function rangeBar(onQuery, extra = []) {
   const to = el('input', { type: 'date', value: today, max: today });
   const preset = (label, start) => btn(label, () => { from.value = start; to.value = today; return onQuery(); });
   const weekday = (new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7;
+  const query = async () => {
+    if (from.value && to.value && from.value > to.value) throw new Error('開始日期不能晚於結束日期');
+    return onQuery();
+  };
   const bar = el('div', { class: 'bar' }, el('label', {}, '從', from), el('label', {}, '到', to), extra,
-    btn('查詢', () => onQuery(), 'primary'), preset('今天', today), preset('本週', shiftDate(today, -weekday)), preset('本月', `${today.slice(0, 8)}01`));
+    btn('查詢', query, 'primary'), preset('今天', today), preset('本週', shiftDate(today, -weekday)), preset('本月', `${today.slice(0, 8)}01`));
   return { bar, from, to, name: () => `${from.value}_${to.value}` };
 }
 
@@ -120,10 +182,11 @@ function employeeSelect(first) {
 // ---------- 據點：每個據點有自己的網路、員工和上下班規則 ----------
 const SITE_KEY = 'clock_site';
 const reload = async () => {
-  info = await call('overview', { p_site: store.get(SITE_KEY, null) });
+  info = await callRead('overview', { p_site: store.get(SITE_KEY, null) });
   store.set(SITE_KEY, info.site); // 記住的據點如果已被刪除，後端會改給第一個
 };
 const siteCall = (name, args = {}) => call(name, { ...args, p_site: info.site });
+const siteRead = (name, args = {}) => callRead(name, { ...args, p_site: info.site });
 const siteName = (id = info.site) => (info.sites.find((s) => s.id === id) || {}).name || '';
 const fileName = (name) => `${siteName().replace(/[\\/:*?"<>|]/g, '_')}_${name}`;
 
@@ -139,14 +202,24 @@ const TABS = {
   alerts: ['異常提醒', async (view) => {
     const out = el('div');
     let rows = [];
+    const who = employeeSelect('全部員工');
+    const keyword = el('input', { type: 'search', placeholder: '搜尋姓名、代號或說明', 'aria-label': '搜尋異常' });
+    const visible = () => rows.filter((r) => {
+      if (who.value && String(info.employees.find((e) => String(e.id) === who.value)?.code) !== String(r.code)) return false;
+      const q = keyword.value.trim().toLowerCase();
+      return !q || `${r.date} ${r.code} ${r.name} ${r.kind} ${r.detail}`.toLowerCase().includes(q);
+    });
+    const draw = () => out.replaceChildren(table(['日期', '代號', '姓名', '異常', '說明'],
+      visible().map((r) => [r.date, r.code, r.name, el('span', { class: 'tag bad' }, r.kind), r.detail]), '這段期間沒有異常'));
     const query = async () => {
-      rows = await siteCall('alerts', { p_from: range.from.value || null, p_to: range.to.value || null });
-      out.replaceChildren(table(['日期', '代號', '姓名', '異常', '說明'],
-        rows.map((r) => [r.date, r.code, r.name, el('span', { class: 'tag bad' }, r.kind), r.detail]), '這段期間沒有異常'));
+      rows = await siteRead('alerts', { p_from: range.from.value || null, p_to: range.to.value || null });
+      draw();
     };
-    const range = rangeBar(query);
+    who.addEventListener('change', draw);
+    keyword.addEventListener('input', draw);
+    const range = rangeBar(query, [el('label', {}, '員工', who), el('label', {}, '搜尋', keyword)]);
     range.bar.append(btn('匯出 CSV', () => downloadCsv(fileName(`異常提醒_${range.name()}`),
-      [['日期', '員工代號', '姓名', '異常', '說明'], ...rows.map((r) => [r.date, r.code, r.name, r.kind, r.detail])])));
+      [['日期', '員工代號', '姓名', '異常', '說明'], ...visible().map((r) => [r.date, r.code, r.name, r.kind, r.detail])])));
     view.append(el('section', { class: 'card panel' }, el('h2', {}, '異常提醒'), range.bar, out));
     await query();
   }],
@@ -154,24 +227,31 @@ const TABS = {
   records: ['打卡紀錄', async (view) => {
     const out = el('div');
     const who = employeeSelect('全部員工');
+    const keyword = el('input', { type: 'search', placeholder: '搜尋姓名、備註或 IP', 'aria-label': '搜尋打卡紀錄' });
     let rows = [];
-    const query = async () => {
-      rows = await siteCall('records', { p_from: range.from.value || null, p_to: range.to.value || null, p_employee: who.value ? Number(who.value) : null });
-      out.replaceChildren(table(['日期', '時間', '代號', '姓名', '類型', '備註', '來源', '打卡 IP', ''],
-        rows.map((r) => [r.date, r.time, r.code, r.name, el('span', { class: 'tag' }, TYPE_LABEL[r.type]), el('td', { class: 'wrapText' }, r.note),
-          r.source === 'admin' ? el('span', { class: 'tag good' }, SOURCE.admin) : SOURCE.self, r.ip,
-          r.source === 'admin' ? btn('撤銷', async () => {
-            if (!await ask('撤銷補登', { message: `要撤銷 ${r.name} ${r.date} ${r.time} 的${TYPE_LABEL[r.type]}補登嗎？`, confirm: '撤銷', danger: true })) return;
-            await call('record_void', { p_id: r.id });
-            toast('已撤銷');
-            await query();
-          }, 'small danger') : '']), '這段期間沒有紀錄'));
+    const visible = () => {
+      const q = keyword.value.trim().toLowerCase();
+      return !q ? rows : rows.filter((r) => `${r.date} ${r.time} ${r.code} ${r.name} ${TYPE_LABEL[r.type]} ${r.note || ''} ${r.ip || ''}`.toLowerCase().includes(q));
     };
-    const range = rangeBar(query, [el('label', {}, '員工', who)]);
+    const draw = () => out.replaceChildren(table(['日期', '時間', '代號', '姓名', '類型', '備註', '來源', '打卡 IP', ''],
+      visible().map((r) => [r.date, r.time, r.code, r.name, el('span', { class: `tag ${r.type}` }, TYPE_LABEL[r.type]), el('td', { class: 'wrapText' }, r.note),
+        r.source === 'admin' ? el('span', { class: 'tag good' }, SOURCE.admin) : SOURCE.self, r.ip,
+        r.source === 'admin' ? btn('撤銷', async () => {
+          if (!await ask('撤銷補登', { message: `要撤銷 ${r.name} ${r.date} ${r.time} 的${TYPE_LABEL[r.type]}補登嗎？`, confirm: '撤銷', danger: true })) return;
+          await call('record_void', { p_id: r.id });
+          toast('已撤銷');
+          await query();
+        }, 'small danger') : '']), '這段期間沒有紀錄'));
+    const query = async () => {
+      rows = await siteRead('records', { p_from: range.from.value || null, p_to: range.to.value || null, p_employee: who.value ? Number(who.value) : null });
+      draw();
+    };
+    keyword.addEventListener('input', draw);
+    const range = rangeBar(query, [el('label', {}, '員工', who), el('label', {}, '搜尋', keyword)]);
     range.bar.append(btn('匯出 CSV', async () => {
       await query();
       downloadCsv(fileName(`打卡紀錄_${range.name()}`), [['員工代號', '姓名', '類型', '日期', '時間', '備註', '來源'],
-        ...rows.map((r) => [r.code, r.name, TYPE_LABEL[r.type], r.date, r.time, r.note, SOURCE[r.source]])]);
+        ...visible().map((r) => [r.code, r.name, TYPE_LABEL[r.type], r.date, r.time, r.note, SOURCE[r.source]])]);
     }));
 
     const addWho = employeeSelect('請選擇');
@@ -194,13 +274,49 @@ const TABS = {
     await query();
   }],
 
+  daily: ['日出勤', async (view) => {
+    const out = el('div');
+    const stats = el('div', { class: 'stats' });
+    const who = employeeSelect('全部員工');
+    let rows = [];
+    const query = async () => {
+      const records = await siteRead('records', { p_from: range.from.value || null, p_to: range.to.value || null, p_employee: who.value ? Number(who.value) : null });
+      rows = summarizeDays(records, info.settings);
+      const done = rows.filter((r) => r.complete);
+      const minutes = done.reduce((sum, r) => sum + r.minutes, 0);
+      stats.replaceChildren(
+        el('div', {}, '出勤筆數', el('strong', {}, String(rows.length))),
+        el('div', {}, '已完成上下班', el('strong', {}, String(done.length))),
+        el('div', {}, '缺卡', el('strong', {}, String(rows.filter((r) => !r.complete).length))),
+        el('div', {}, '合計工時', el('strong', {}, minutesText(minutes))),
+      );
+      out.replaceChildren(table(['日期', '代號', '姓名', '上班', '下班', '外出', '工時', '狀態'],
+        rows.map((r) => [r.date, r.code, r.name, r.firstIn || '—', r.lastOut || '—', minutesText(r.breakMinutes),
+          r.complete ? minutesText(r.minutes) : '—',
+          r.flags.length ? el('span', { class: 'tag bad' }, r.flags.join('、')) : el('span', { class: 'tag good' }, '正常')]),
+        '這段期間沒有打卡紀錄'));
+    };
+    const range = rangeBar(query, [el('label', {}, '員工', who)]);
+    range.bar.append(
+      btn('匯出 CSV', async () => {
+        await query();
+        downloadCsv(fileName(`日出勤_${range.name()}`), [['日期', '員工代號', '姓名', '上班', '下班', '外出（分鐘）', '工時（分鐘）', '狀態'],
+          ...rows.map((r) => [r.date, r.code, r.name, r.firstIn, r.lastOut, r.breakMinutes, r.complete ? r.minutes : '', r.flags.join('、') || '正常'])]);
+      }),
+      btn('列印', () => window.print()),
+    );
+    view.append(el('section', { class: 'card panel' }, el('h2', {}, '日出勤與工時'), range.bar, stats, out,
+      el('p', { class: 'muted' }, '工時依當日打卡順序估算，並扣除外出時間。正式月結仍以「月報」為準；缺上班或下班卡的日子不會列入合計工時。')));
+    await query();
+  }],
+
   month: ['月報', async (view) => {
     const out = el('div');
     const month = el('input', { type: 'month', value: info.today.slice(0, 7), max: info.today.slice(0, 7) });
     let rows = [];
     const query = async () => {
       if (!month.value) throw new Error('請選擇月份');
-      rows = await siteCall('month', { p_month: `${month.value}-01` });
+      rows = await siteRead('month', { p_month: `${month.value}-01` });
       out.replaceChildren(table(['代號', '姓名', '出勤天數', '工時', '遲到次數', '早退次數', '缺卡天數'],
         rows.map((r) => [r.code, r.name, String(r.days), minutesText(r.minutes), String(r.late), String(r.early), String(r.incomplete)]), '沒有員工資料'));
     };
@@ -210,7 +326,8 @@ const TABS = {
           await query();
           downloadCsv(fileName(`月報_${month.value}`), [['員工代號', '姓名', '出勤天數', '工時（小時）', '遲到次數', '早退次數', '缺卡天數'],
             ...rows.map((r) => [r.code, r.name, r.days, (r.minutes / 60).toFixed(2), r.late, r.early, r.incomplete])]);
-        })),
+        }),
+        btn('列印', () => window.print())),
       out, el('p', { class: 'muted' }, '缺卡的日子（沒有上班卡或下班卡）算不出工時，補登後會自動算進去。')));
     await query();
   }],
@@ -221,16 +338,12 @@ const TABS = {
     const pin = el('input', { class: 'pin', inputmode: 'numeric', maxlength: 8, autocomplete: 'off' });
     const refresh = () => openTab('employees');
     const update = (e, changes) => call('employee_update', { p_id: e.id, p_name: e.name, p_active: e.active, ...changes });
-    view.append(
-      el('section', { class: 'card panel' }, el('h2', {}, '新增員工'),
-        el('div', { class: 'bar' }, el('label', {}, '員工代號', code), el('label', {}, '姓名', name), el('label', {}, 'PIN（4 到 8 位數字）', pin),
-          btn('新增', async () => {
-            await siteCall('employee_add', { p_code: code.value, p_name: name.value, p_pin: pin.value });
-            toast('已新增員工');
-            await refresh();
-          }, 'primary'))),
-      el('section', { class: 'card panel' }, el('h2', {}, '員工名單'),
-        table(['代號', '姓名', '狀態', ''], info.employees.map((e) => [e.code, e.name,
+    const keyword = el('input', { type: 'search', placeholder: '搜尋代號或姓名', 'aria-label': '搜尋員工' });
+    const list = el('div');
+    const draw = () => {
+      const q = keyword.value.trim().toLowerCase();
+      const rows = info.employees.filter((e) => !q || `${e.code} ${e.name}`.toLowerCase().includes(q));
+      list.replaceChildren(table(['代號', '姓名', '狀態', ''], rows.map((e) => [e.code, e.name,
           e.active ? el('span', { class: `tag ${e.locked ? 'bad' : 'good'}` }, e.locked ? 'PIN 鎖定中' : '啟用中') : el('span', { class: 'tag' }, '已停用'),
           el('div', { class: 'rowButtons' },
             btn('改名', async () => {
@@ -245,7 +358,21 @@ const TABS = {
               if (e.active && !await ask('停用員工', { message: `停用後 ${e.name} 就不能打卡，過去的紀錄會保留。`, confirm: '停用', danger: true })) return;
               await update(e, { p_active: !e.active });
               await refresh();
-            }, `small${e.active ? ' danger' : ''}`))]), '還沒有員工，請先在上面新增')));
+            }, `small${e.active ? ' danger' : ''}`))]), q ? '沒有符合的員工' : '還沒有員工，請先在上面新增'));
+    };
+    keyword.addEventListener('input', draw);
+    view.append(
+      el('section', { class: 'card panel' }, el('h2', {}, '新增員工'),
+        el('div', { class: 'bar' }, el('label', {}, '員工代號', code), el('label', {}, '姓名', name), el('label', {}, 'PIN（4 到 8 位數字）', pin),
+          btn('新增', async () => {
+            await siteCall('employee_add', { p_code: code.value, p_name: name.value, p_pin: pin.value });
+            toast('已新增員工');
+            await refresh();
+          }, 'primary'))),
+      el('section', { class: 'card panel' }, el('h2', {}, '員工名單'),
+        el('div', { class: 'bar' }, el('label', {}, '搜尋', keyword)),
+        list));
+    draw();
   }],
 
   network: ['公司網路', async (view) => {
@@ -341,12 +468,26 @@ async function openTab(id) {
   currentTab = id;
   await reload();
   if (mine !== renderId) return; // 使用者已經切到別的分頁
+  $('#boot').hidden = true;
   $('#login').hidden = true;
   $('#app').hidden = false;
-  $('#tabs').replaceChildren(
-    ...Object.entries(TABS).map(([key, [label]]) => el('button', { type: 'button', role: 'tab', 'aria-selected': String(key === currentTab), onclick: (e) => run(e.currentTarget, () => openTab(key)) }, label)),
-    btn('登出', async () => { await call('logout'); showLogin(); }));
+  const tabButtons = Object.entries(TABS).map(([key, [label]]) => el('button', {
+    type: 'button', role: 'tab', id: `tab-${key}`, 'aria-selected': String(key === currentTab),
+    tabindex: key === currentTab ? '0' : '-1',
+    onclick: (e) => run(e.currentTarget, () => openTab(key)),
+  }, label));
+  $('#tabs').replaceChildren(...tabButtons, btn('登出', async () => { await call('logout'); showLogin(); }));
+  $('#tabs').onkeydown = (e) => {
+    const keys = ['ArrowRight', 'ArrowLeft', 'Home', 'End'];
+    if (!keys.includes(e.key)) return;
+    const i = tabButtons.findIndex((b) => b.getAttribute('aria-selected') === 'true');
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? tabButtons.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + tabButtons.length) % tabButtons.length;
+    e.preventDefault();
+    tabButtons[next].focus();
+    run(tabButtons[next], () => openTab(Object.keys(TABS)[next]));
+  };
   const page = el('div');
+  $('#view').setAttribute('aria-labelledby', `tab-${id}`);
   $('#view').replaceChildren(...(id === 'sites' ? [page] : [siteBar(), page]));
   await TABS[id][1](page);
 }
@@ -355,6 +496,11 @@ $('#login').addEventListener('submit', (e) => {
   e.preventDefault();
   const button = e.currentTarget.querySelector('button');
   run(button, async () => {
+    if (!$('#adminPin').value) {
+      $('#loginError').textContent = '請輸入管理者 PIN';
+      $('#loginError').hidden = false;
+      return;
+    }
     const r = await rpc('clock_admin_login', { p_pin: $('#adminPin').value });
     $('#adminPin').value = '';
     if (!r.ok) { $('#loginError').textContent = r.error; $('#loginError').hidden = false; return; }
