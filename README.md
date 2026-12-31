@@ -26,7 +26,7 @@ python3 -m http.server 8080
 
 合併到 `main` 後，GitHub Pages 會自動更新。若畫面還是舊的，請強制重新整理，或關掉已安裝的桌面捷徑再開一次。
 
-這次前端更新**不必**重外部署 Supabase。只有在你之後改了資料表或 RPC 時才需要動後端。
+一般畫面更新不必重做後端。若要啟用「補打卡申請」，請在 Supabase SQL Editor 執行 `supabase_clock_correction_requests.sql`。這份 SQL 只新增資料表與 RPC，不會改既有打卡資料。
 
 ## English
 

@@ -167,7 +167,15 @@ td .rowButtons { display: flex; gap: 6px; }
 .stats div { background: var(--soft); border-radius: 12px; padding: 12px; }
 .stats strong { display: block; font-size: 1.2rem; }
 
+.correctionEntry { margin: 14px 0 0; }
+button.linkish { background: none; border: 0; color: var(--accent); padding: 0; min-height: 0; text-decoration: underline; }
+.badge { display: inline-block; min-width: 1.3em; margin-left: 6px; padding: 0 6px; border-radius: 99px; background: var(--bad); color: #fff; font-size: .75rem; line-height: 1.4; }
+nav button[aria-selected="true"] .badge { background: var(--on-accent); color: var(--accent); }
+.tag.pending { background: color-mix(in oklch, var(--break) 18%, var(--soft)); }
+.tag.approved { background: var(--good-soft); color: var(--good); }
+.tag.rejected { background: var(--bad-soft); color: var(--bad); }
 dialog { border: 1px solid var(--line); border-radius: 18px; background: var(--card); color: var(--text); padding: 24px; width: min(400px, calc(100vw - 32px)); }
+dialog.wideDialog { width: min(560px, calc(100vw - 32px)); }
 dialog::backdrop { background: rgb(0 0 0 / .4); }
 .dialogButtons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 9; max-width: calc(100vw - 32px); margin: 0; border: 1px solid var(--line); }

@@ -48,11 +48,18 @@ async function rpc(name, args = {}, { timeout = RPC_TIMEOUT_MS } = {}) {
   try { data = text ? JSON.parse(text) : null; } catch { /* 不是 JSON */ }
   if (!res.ok) {
     const known = data && data.code === 'P0001';
-    const err = new Error(known ? data.message : `伺服器發生錯誤（${res.status}），請稍後再試`);
+    const missing = res.status === 404 || (data && data.code === 'PGRST202');
+    const err = new Error(known ? data.message : missing ? '這項功能尚未啟用' : `伺服器發生錯誤（${res.status}），請稍後再試`);
     err.relogin = Boolean(known && data.hint === 'relogin');
+    err.missing = Boolean(missing);
+    err.code = data && data.code;
     throw err;
   }
   return data;
+}
+
+function isMissingRpc(err) {
+  return Boolean(err && err.missing);
 }
 
 // 只給讀取用：失敗時自動再試，避免畫面卡在暫時性斷線
@@ -63,7 +70,7 @@ async function rpcRead(name, args = {}, tries = 3) {
       return await rpc(name, args);
     } catch (err) {
       last = err;
-      if (err.relogin || i === tries - 1) throw err;
+      if (err.relogin || err.missing || i === tries - 1) throw err;
       await sleep(400 * (i + 1));
     }
   }

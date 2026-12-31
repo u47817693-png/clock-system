@@ -1,15 +1,15 @@
 /* 打卡系統離線殼層：只快取本站靜態檔，不快取 Supabase 打卡資料 */
 'use strict';
 
-const CACHE = 'clock-shell-v5';
+const CACHE = 'clock-shell-v6';
 const SHELL = [
   './',
   './index.html',
   './admin.html',
-  './style.css?v=5',
-  './common.js?v=5',
-  './app.js?v=5',
-  './admin.js?v=5',
+  './style.css?v=6',
+  './common.js?v=6',
+  './app.js?v=6',
+  './admin.js?v=6',
   './manifest.webmanifest',
   './icon.svg',
   './icon-180.png',

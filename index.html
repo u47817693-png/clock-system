@@ -13,9 +13,9 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css?v=5">
-  <script src="common.js?v=5"></script>
-  <script src="app.js?v=5" defer></script>
+  <link rel="stylesheet" href="style.css?v=6">
+  <script src="common.js?v=6"></script>
+  <script src="app.js?v=6" defer></script>
 </head>
 <body>
   <a class="skip" href="#form">跳到打卡表單</a>
@@ -67,6 +67,7 @@
         <p class="muted">按 Enter 會自動判斷：未上班→上班、上班中→下班、外出中→返回。快捷鍵 Alt+1 可帶入常用代號。</p>
         <div id="busy" class="notice" role="status" hidden>打卡處理中，請稍候…</div>
         <div id="result" class="notice result" role="alert" hidden></div>
+        <p class="correctionEntry"><button type="button" id="openCorrection" class="linkish">忘記打卡？申請補登</button></p>
       </form>
 
       <section class="card feedCard">
@@ -80,6 +81,57 @@
       </section>
     </main>
   </div>
+  <dialog id="correctionDialog" class="wideDialog" aria-labelledby="correctionTitle">
+    <form id="correctionForm" autocomplete="off">
+      <h2 id="correctionTitle">申請補打卡</h2>
+      <p class="muted">請用自己的員工代號與 PIN。送出後需管理者核准，才會寫入打卡紀錄。</p>
+      <div id="correctionUnavailable" class="notice" hidden>補打卡申請尚未啟用。請管理者先在 Supabase 執行資料庫更新，或改請管理者手動補登。</div>
+      <div id="correctionFields">
+        <div class="two">
+          <label for="corrCode">員工代號
+            <input id="corrCode" maxlength="20" autocapitalize="characters" autocomplete="off" spellcheck="false">
+          </label>
+          <label for="corrPin">PIN
+            <input id="corrPin" class="pin" type="password" inputmode="numeric" maxlength="8" autocomplete="off" spellcheck="false">
+          </label>
+        </div>
+        <div class="two">
+          <label for="corrDate">日期
+            <input id="corrDate" type="date">
+          </label>
+          <label for="corrTime">時間
+            <input id="corrTime" type="time">
+          </label>
+        </div>
+        <div class="field">
+          <label for="corrType">類型
+            <select id="corrType">
+              <option value="in">上班</option>
+              <option value="out">下班</option>
+              <option value="break_out">外出</option>
+              <option value="break_back">返回</option>
+            </select>
+          </label>
+        </div>
+        <div class="field">
+          <label for="corrReason">原因（必填）
+            <input id="corrReason" maxlength="200" autocomplete="off">
+          </label>
+        </div>
+        <div id="correctionResult" class="notice" role="alert" hidden></div>
+        <div class="dialogButtons">
+          <button type="button" id="correctionClose">取消</button>
+          <button type="button" id="correctionStatus" >查看我的申請</button>
+          <button class="primary" id="correctionSubmit">送出申請</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="correctionStatusDialog" class="wideDialog" aria-labelledby="correctionStatusTitle">
+    <h2 id="correctionStatusTitle">我的補打卡申請</h2>
+    <div id="correctionStatusList"></div>
+    <div class="dialogButtons"><button type="button" id="correctionStatusClose">關閉</button></div>
+  </dialog>
   <dialog id="installHelp" aria-labelledby="installTitle">
     <form method="dialog">
       <h2 id="installTitle">把打卡頁放到桌面</h2>
